@@ -163,6 +163,24 @@ class SimTestCase(unittest.TestCase):
 
 
 class ControllerTest(SimTestCase):
+    def test_default_brightness_without_compose(self):
+        env = os.environ.copy()
+        env.pop("UGREEN_BRIGHTNESS", None)
+        value = subprocess.check_output(
+            [sys.executable, "-c", "import ugreen_leds; print(ugreen_leds.BRIGHTNESS)"],
+            cwd=os.path.join(os.path.dirname(__file__), ".."), env=env, text=True)
+        self.assertEqual(value.strip(), "180")
+
+    def test_short_transfer_is_not_padded_to_requested_length(self):
+        device = u.I2CDevice.__new__(u.I2CDevice)
+        def short_read(direction, command, size, data):
+            data.block[0] = 2
+            data.block[1:3] = [1, 180]
+
+        device._xfer = short_read
+        self.assertEqual(device.read_i2c_block(0x81, 11), bytes([1, 180]))
+
+
     def test_frame_layout_and_checksum(self):
         self.assertTrue(self.ctl.color(2, (255, 128, 1)))
         register, frame = self.dev.frames[0]
@@ -196,9 +214,35 @@ class ControllerTest(SimTestCase):
         self.assertEqual(self.ctl.status(0), {"mode": "on", "brightness": 64,
                                               "rgb": (10, 20, 30), "t_on": 0, "t_off": 0})
 
-    def test_status_rejects_bad_checksum(self):
-        self.dev.read_i2c_block = lambda register, length: bytes([1] * 9 + [0, 0])
+    def test_status_recovers_from_invalid_replies_without_writing(self):
+        valid = bytes.fromhex("00 b4 ff ff ff 13 00 01 00 03 c5")
+        for bad in (b"", valid[:-1], bytes(11), valid[:-1] + b"\x00"):
+            with self.subTest(bad=bad):
+                self.dev.read_i2c_block = mock.Mock(side_effect=[bad, bad, valid])
+                u.time.sleep.reset_mock()
+                state = self.ctl.status(2)
+                self.assertEqual(state["mode"], "off")
+                self.assertEqual(state["brightness"], 180)
+                self.assertEqual(self.dev.read_i2c_block.call_args_list, [mock.call(0x83, 11)] * 3)
+                self.assertEqual(u.time.sleep.call_args_list, [mock.call(0.1)] * 2)
+                self.assertEqual(self.dev.frames, [])
+
+    def test_status_limits_mixed_busy_and_invalid_replies(self):
+        busy = BlockingIOError(errno.EAGAIN, "busy")
+        self.dev.read_i2c_block = mock.Mock(side_effect=[busy, b"", busy, busy, b""])
         self.assertIsNone(self.ctl.status(0))
+        self.assertEqual(self.dev.read_i2c_block.call_count, 5)
+
+    def test_status_propagates_non_busy_errors_immediately(self):
+        self.dev.read_i2c_block = mock.Mock(side_effect=OSError(errno.EIO, "I/O error"))
+        with self.assertRaises(OSError):
+            self.ctl.status(0)
+        self.dev.read_i2c_block.assert_called_once_with(0x81, 11)
+
+    def test_status_rejects_bad_checksum(self):
+        self.dev.read_i2c_block = mock.Mock(return_value=bytes([1] * 9 + [0, 0]))
+        self.assertIsNone(self.ctl.status(0))
+        self.assertEqual(self.dev.read_i2c_block.call_count, 3)
 
     def test_busy_bus_is_retried_like_a_dropped_frame(self):
         self.dev.busy = 2
@@ -228,6 +272,15 @@ class ControllerTest(SimTestCase):
 
 
 class PrintStatusTest(SimTestCase):
+    def test_invalid_status_is_reported_and_next_led_still_read(self):
+        self.dev.led(1)["mode"] = "on"
+        with mock.patch.multiple(u, scan_bays=lambda: {}, scan_nics=lambda: [],
+                                 degraded_pools=lambda: []), redirect_stdout(io.StringIO()) as out:
+            u.print_status(self.ctl)
+        self.assertIn("power   unavailable (invalid status after retries)", out.getvalue())
+        self.assertIn("netdev  {'mode': 'on'", out.getvalue())
+
+
     def test_busy_bus_prints_unavailable_instead_of_a_traceback(self):
         self.dev.busy = 99
         out = io.StringIO()

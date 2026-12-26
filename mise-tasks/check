@@ -32,6 +32,7 @@ assert service["network_mode"] == "host" and not service.get("ports")
 print("ok: non-root identity, I2C group, resource limits, Compose permissions, network mode and image pin")
 
 assert not app.get("configs") and not service.get("configs"), "inline configs require a writable root"
+assert service["environment"]["UGREEN_BRIGHTNESS"] == "180"
 embedded = service["environment"]["UGREEN_LED_SOURCE"]
 py = open("ugreen_leds.py").read()
 assert embedded == py.replace("$", "$$"), "ugreen_leds.py differs from the daemon embedded in ugreen-leds.yml (run: mise run sync)"

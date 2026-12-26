@@ -26,7 +26,7 @@ Environment (all optional):
   UGREEN_I2C_DEV          /dev/i2c-N to use; default auto-detects the SMBus I801 adapter
   UGREEN_BAYS             SATA ports in bay order, default ata1,ata2,ata3,ata4
   UGREEN_NET_IFACES       NICs for the network LED, default every interface with a device
-  UGREEN_BRIGHTNESS       0-255, default 64
+  UGREEN_BRIGHTNESS       0-255, default 180
   UGREEN_COLOR_POWER / _NETDEV / _DISK / _FAIL   R,G,B; defaults white, white, white, red
   UGREEN_POLL_SECONDS     activity sampling interval, default 0.1
   UGREEN_HOLD_SECONDS     keep blinking this long after the last I/O, default 0.3
@@ -77,7 +77,7 @@ BAYS = [b.strip() for b in _env("UGREEN_BAYS", "ata1,ata2,ata3,ata4").split(",")
 if len(BAYS) > MAX_BAYS:
     raise SystemExit(f"UGREEN_BAYS supports up to {MAX_BAYS} bays (got {len(BAYS)})")
 NET_IFACES = [n.strip() for n in _env("UGREEN_NET_IFACES", "").split(",") if n.strip()]
-BRIGHTNESS = max(0, min(LEVEL_MAX, int(_env("UGREEN_BRIGHTNESS", "64"))))
+BRIGHTNESS = max(0, min(LEVEL_MAX, int(_env("UGREEN_BRIGHTNESS", "180"))))
 COLOR_POWER = _rgb(_env("UGREEN_COLOR_POWER", "255,255,255"))
 COLOR_NETDEV = _rgb(_env("UGREEN_COLOR_NETDEV", "255,255,255"))
 COLOR_DISK = _rgb(_env("UGREEN_COLOR_DISK", "255,255,255"))
@@ -141,7 +141,7 @@ class I2CDevice:
         data = _SmbusData()
         data.block[0] = length
         self._xfer(I2C_SMBUS_READ, command, I2C_SMBUS_I2C_BLOCK_DATA, data)
-        return bytes(data.block[1:1 + length])
+        return bytes(data.block[1:1 + data.block[0]])
 
     def read_byte(self, command):
         data = _SmbusData()
@@ -190,6 +190,8 @@ class Controller:
     PARAM_COUNT = 4                            # p1-p4, zero-padded
     REG_ACCEPTED = 0x80                        # reads ACCEPTED after a command is taken
     ACCEPTED = 1
+    STATUS_INVALID_LIMIT = 3
+    STATUS_RETRY_SECONDS = 0.1
     REG_STATUS = 0x81                          # + LED id
     STATUS_FORMAT = ">5B3H"                    # mode, brightness, r, g, b, t_cycle, t_on, cksum
     STATUS_LEN = struct.calcsize(STATUS_FORMAT)
@@ -249,16 +251,30 @@ class Controller:
     def status(self, led):
         if DRY_RUN:
             return None
-        # `status` usually runs beside the daemon, so the bus can be busy; retry like _command.
+        # Share the overall transfer budget with busy-bus retries. Invalid
+        # replies need a longer pause, as observed on the DXP4800 Plus.
+        invalid = 0
+        delay = 0
         for attempt in range(self.CMD_RETRIES):
-            if attempt:
-                time.sleep(self.RETRY_DELAY_SECONDS)
+            if delay:
+                time.sleep(delay)
             try:
                 raw = self.dev.read_i2c_block(self.REG_STATUS + led, self.STATUS_LEN)
-                break
             except OSError as exc:
                 if not bus_busy(exc) or attempt == self.CMD_RETRIES - 1:
                     raise
+                delay = self.RETRY_DELAY_SECONDS
+                continue
+            state = self._decode_status(raw)
+            if state is not None:
+                return state
+            invalid += 1
+            if invalid >= self.STATUS_INVALID_LIMIT:
+                break
+            delay = self.STATUS_RETRY_SECONDS
+        return None
+
+    def _decode_status(self, raw):
         if len(raw) != self.STATUS_LEN:
             return None
         mode, brightness, r, g, b, t_cycle, t_on, cksum = struct.unpack(self.STATUS_FORMAT, raw)
@@ -395,6 +411,8 @@ def print_status(ctl):
     for name in ["power", "netdev"] + [f"disk{i}" for i in range(1, len(BAYS) + 1)]:
         try:
             state = ctl.status(LED_IDS[name])
+            if state is None and not DRY_RUN:
+                state = "unavailable (invalid status after retries)"
         except OSError as exc:
             if not bus_busy(exc):
                 raise

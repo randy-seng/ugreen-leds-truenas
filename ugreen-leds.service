@@ -14,7 +14,7 @@ After=local-fs.target
 ExecStart=/usr/bin/python3 -u /usr/local/bin/ugreen_leds.py
 Restart=always
 RestartSec=5
-# Environment=UGREEN_BRIGHTNESS=64
+# Environment=UGREEN_BRIGHTNESS=180
 
 [Install]
 WantedBy=multi-user.target

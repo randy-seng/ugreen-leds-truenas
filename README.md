@@ -26,9 +26,9 @@ activity, and a bay still shows steady red while a pool is not `ONLINE`.
 It installs as a **TrueNAS Custom App** from a single YAML paste. It survives TrueNAS updates,
 because it never touches the read-only root filesystem.
 
-**Hardware reports predate the hardened Compose configuration.** The original app was tested on UGREEN DXP4800 Plus on TrueNAS SCALE 25.04.2.6, and was reported working on a DXP2800 (see
-the compatibility table below). Other DX/DXP models use the same controller and should work; please
-report back.
+The hardened non-root daemon completed a [60-second hardware trial](#dxp4800-plus-hardware-trial)
+on a UGREEN DXP4800 Plus running TrueNAS SCALE 25.10.10. See the compatibility
+table below for earlier reports on other models.
 
 ## Why not the existing options
 
@@ -108,7 +108,7 @@ All optional, set as environment variables on the service in the YAML:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `UGREEN_BRIGHTNESS` | `64` | 0–255. UGOS runs the panel fairly dim. |
+| `UGREEN_BRIGHTNESS` | `180` | 0–255. Set `64` to retain the previous dimmer setting. |
 | `UGREEN_BAYS` | `ata1,ata2,ata3,ata4` | SATA ports in physical bay order (up to 8). Add ports for 6/8-bay units. |
 | `UGREEN_NET_MIN_BYTES` | `1` | Bytes per sample before the network LED counts it as traffic. `65536` (~5 Mbit/s at the default poll) ignores background chatter; `1048576` blinks only for LAN-speed transfers. |
 | `UGREEN_NET_IFACES` | all NICs with a device | Comma-separated interfaces for the network LED. |
@@ -180,8 +180,28 @@ may wire the ports differently — the DXP6800 Pro, for example, is known upstre
 | DX4600 Pro | TrueNAS 27.0.1 | ✅ reported working by a user ([#5](https://github.com/pjrobot/ugreen-leds-truenas/issues/5)); that unit's power LED has lost its green, a hardware fault, not the model |
 | DXP2800 | version not reported | ✅ reported working by a user ([#1](https://github.com/pjrobot/ugreen-leds-truenas/issues/1)) |
 | DXP4800 Plus | TrueNAS SCALE 25.04.2.6 | ✅ tested |
+| DXP4800 Plus | TrueNAS SCALE 25.10.10 | [Hardened non-root trial](#dxp4800-plus-hardware-trial) |
 | DXP8800 Plus | TrueNAS SCALE (version not reported), app v0.2.0 | ✅ reported working by a user ([#1](https://github.com/pjrobot/ugreen-leds-truenas/issues/1#issuecomment-6675425700)); correct disk mapping required |
 | other DX/DXP | any Linux with `i2c-dev` | untested — same controller per upstream; please open an issue with your `status` output |
+
+### DXP4800 Plus hardware trial
+
+On 26 December 2026, a temporary container ran the daemon from `ec023fa` for
+60 seconds on TrueNAS SCALE 25.10.10 with brightness 180. It ran as UID/GID
+65534 with supplementary group 132, access to `/dev/i2c-0`, a read-only root,
+all capabilities dropped, no new privileges, host networking, 64 MiB of memory
+and a 32-task limit.
+
+The operator confirmed steady power, network and disk activity blinking,
+and an unlit empty fourth bay. Both ZFS pools reported healthy in the preflight checks.
+The trial wrapper restored the original states (power and bay 4 on, remaining
+LEDs off) and verified mode, brightness, colour and timing on all six channels.
+The wrapper handled restoration separately from normal daemon shutdown.
+
+The wrapper recovered from one invalid bay 1 status before startup and one
+invalid bay 2 status during restoration. These observations motivated retries
+in the daemon's `status` command. The new retry code was tested in simulation.
+The trial did not cover reboot persistence or a degraded pool.
 
 ## Running without Docker
 
@@ -200,6 +220,11 @@ Without [mise](https://mise.jdx.dev), run the scripts directly: `mise-tasks/test
 `mise-tasks/check`.
 
 ## How it works
+
+The `status` command retries short, all-zero or checksum-invalid replies after
+100 ms. It stops after three invalid replies or five total transfers per LED,
+including busy-bus retries. It reports an unavailable channel and continues
+with the remaining LEDs. The activity loop and write retry timing are unchanged.
 
 Each command is a 12-byte SMBus I2C-block write to register *led id*:
 `[id, 0xA0, 0x01, 0x00, 0x00, cmd, p1, p2, p3, p4, cksum_hi, cksum_lo]`, where the checksum is
