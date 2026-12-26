@@ -8,7 +8,10 @@ set -eu
 cd "$(dirname "$0")/.."
 mise-tasks/test
 python3 - <<'PY'
+import os
 import re
+import subprocess
+import tempfile
 import yaml
 
 app = yaml.safe_load(open("ugreen-leds.yml"))
@@ -24,9 +27,17 @@ assert re.fullmatch(r"python:3-alpine@sha256:[0-9a-f]{64}", service["image"])
 assert service["network_mode"] == "host" and not service.get("ports")
 print("ok: Compose permissions, network mode and image pin")
 
-embedded = app["configs"]["ugreen_leds_py"]["content"]
+assert not app.get("configs") and not service.get("configs"), "inline configs require a writable root"
+embedded = service["environment"]["UGREEN_LED_SOURCE"]
 py = open("ugreen_leds.py").read()
-assert embedded == py, "ugreen_leds.py differs from the daemon embedded in ugreen-leds.yml (run: mise run sync)"
-compile(py, "ugreen_leds.py", "exec")
-print("ok: embedded daemon == ugreen_leds.py, and it compiles")
+assert embedded == py.replace("$", "$$"), "ugreen_leds.py differs from the daemon embedded in ugreen-leds.yml (run: mise run sync)"
+# Exercise the exact launcher without an installed script, hardware, or live sysfs.
+with tempfile.TemporaryDirectory() as root:
+    env = dict(service["environment"], PATH=os.environ["PATH"], UGREEN_DRY_RUN="1",
+               UGREEN_SYSFS=root, UGREEN_PROCFS=root, UGREEN_LED_SOURCE=py)
+    result = subprocess.run([*service["command"], "status"], cwd=root, env=env,
+                            check=True, stdout=subprocess.PIPE, text=True, timeout=10)
+    assert "bay4 (ata4): - empty -" in result.stdout
+
+print("ok: embedded daemon == ugreen_leds.py, and status runs in memory")
 PY

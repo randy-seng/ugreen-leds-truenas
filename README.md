@@ -68,7 +68,8 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
 
 2. **Install the app.** **Apps → Discover Apps → Custom App → Install via YAML.** Name it
    `ugreen-leds` and paste your edited [`ugreen-leds.yml`](ugreen-leds.yml). The daemon is
-   embedded in the YAML under `configs:`, so there is nothing to copy onto the NAS.
+   embedded in the `UGREEN_LED_SOURCE` environment variable. Python runs it directly
+   in memory, so Compose needs no writable config destination or separate script file.
 
    Within a few seconds the power and network LEDs come on and the bay LEDs light, then flicker
    as the disks are read.
@@ -77,7 +78,7 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
 
    ```bash
    sudo docker logs ugreen-leds                                      # bus found; bay1=sda …
-   sudo docker exec ugreen-leds python3 /app/ugreen_leds.py status    # per-LED controller state
+   sudo docker exec ugreen-leds python3 -c "import os; exec(os.environ['UGREEN_LED_SOURCE'])" status
    sudo dd if=/dev/sda of=/dev/null bs=1M count=512 iflag=direct      # bay 1 alone should blink
    ```
 

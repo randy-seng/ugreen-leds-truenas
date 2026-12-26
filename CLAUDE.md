@@ -18,7 +18,7 @@ Installing or redeploying the app on the NAS changes a live machine. Run it only
 
 ## Rules
 
-- **Edit `ugreen_leds.py`, then `mise run sync`.** The YAML's `configs:` block carries a second
+- **Edit `ugreen_leds.py`, then `mise run sync`.** The YAML's `UGREEN_LED_SOURCE` block carries a second
   copy of the daemon, which is what TrueNAS users paste. `mise run check` fails if they differ.
 - **The tasks are plain scripts in `mise-tasks/`**, and CI runs them directly. Without mise,
   `mise-tasks/check` works the same.
@@ -30,7 +30,7 @@ Installing or redeploying the app on the NAS changes a live machine. Run it only
 - **Nothing may touch the TrueNAS root filesystem.** It is read-only and replaced on every
   update, which is the whole reason this exists instead of the upstream kernel module.
   `i2c-dev` is loaded by a Pre Init script in the TrueNAS config, not from the container.
-- **Stdlib only, Python 3.8+.** The image is the floating `python:3-alpine` for that reason.
+- **Stdlib only, Python 3.8+.** The `python:3-alpine` image is pinned by digest.
 
 ## Gotchas
 
