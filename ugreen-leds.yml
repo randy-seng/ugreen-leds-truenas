@@ -7,7 +7,7 @@
 # The daemon is embedded in `UGREEN_LED_SOURCE` so there is nothing to copy onto the NAS first; the
 # same code is also in ugreen_leds.py for running outside Docker. See README.md.
 #
-# Before installing or updating, match BOTH device paths to the host I801 bus (README).
+# Before installing or updating, verify the I801 bus and its device group (README).
 # Tunables are the UGREEN_* environment variables — all optional, defaults suit a 4-bay unit.
 
 services:
@@ -16,6 +16,10 @@ services:
     container_name: ugreen-leds
     # Run the embedded source in memory. Compose cannot copy inline configs to a read-only root.
     command: ["python3", "-u", "-c", "import os; exec(os.environ['UGREEN_LED_SOURCE'])"]
+    user: "65534:65534"
+    # Match the numeric group of the selected device (stat -c '%g' /dev/i2c-0).
+    group_add:
+      - "132"
     # Example bus 0. Keep the host number inside the container for sysfs discovery.
     devices:
       - /dev/i2c-0:/dev/i2c-0:rw
@@ -28,6 +32,7 @@ services:
     network_mode: host
     # Python + stdlib idles around 12 MiB; the cap confines it on this 8 GB, no-swap box.
     mem_limit: 64m
+    pids_limit: 32
     restart: unless-stopped
     environment:
       PYTHONDONTWRITEBYTECODE: "1"

@@ -66,6 +66,19 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
    adapter drives the panel before continuing. For multiple matches also set
    `UGREEN_I2C_DEV` to the confirmed path.
 
+   **Check the device group, including when upgrading from a root-based install.**
+   Substitute the confirmed bus number below.
+
+   ```bash
+   stat -c 'Device %n  permissions %A  group %G  GID %g' /dev/i2c-0
+   ```
+
+   The tested DXP4800 Plus showed `crw-rw----` and group `i2c` with GID `132`.
+   If your I²C group has a different number, replace `"132"` under `group_add`
+   with that quoted number. Keep `user: "65534:65534"`. If the group is root or
+   lacks read/write access, resolve the device permissions before installing.
+   Avoid granting the container group 0 or making the device world-writable.
+
 2. **Install the app.** **Apps → Discover Apps → Custom App → Install via YAML.** Name it
    `ugreen-leds` and paste your edited [`ugreen-leds.yml`](ugreen-leds.yml). The daemon is
    embedded in the `UGREEN_LED_SOURCE` environment variable. Python runs it directly
@@ -85,7 +98,7 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
    If the wrong bay blinks, see *Bay mapping* below.
 
 To change a setting later, edit the app's YAML in the UI and redeploy. Recheck
-the bus after OS or hardware changes and preserve your device mapping and tunables
+the bus and GID after OS or hardware changes. Preserve both settings and your tunables
 when updating. A missing mapped node prevents startup. If discovery selects an
 unmapped bus, check the mapping before changing permissions.
 
@@ -108,8 +121,11 @@ All optional, set as environment variables on the service in the YAML:
 
 ## Container permissions
 
-The service uses the image's root user for owner access to the I²C node, drops all
-Linux capabilities, sets `no-new-privileges` and uses a read-only root filesystem.
+The daemon runs as UID and GID 65534. Its supplementary I²C group gives it
+read/write access to the mapped node. The service drops all Linux capabilities,
+sets `no-new-privileges` and uses a read-only root filesystem. Docker limits it
+to 64 MiB of memory and 32 tasks (processes and threads combined).
+
 Python writes logs to stdout and skips bytecode caches. The controller needs read
 and write access for status and commands. The mapping grants access to **every
 address on that one bus**, including devices other than the LED controller at
@@ -178,7 +194,8 @@ filesystem is reset on every update.
 `UGREEN_PROCFS` point the discovery at a fixture tree, which is how it is tested without
 hardware. `mise run test` runs the unit tests in [`tests/`](tests/) against a simulated LED
 controller that speaks the wire protocol below (and drops commands on request, like the real
-one under load); `mise run check` runs them too and confirms the YAML embeds the same daemon.
+one under load). `mise run check` also verifies the shipped user, supplementary group,
+resource limits, device mapping and embedded daemon, then runs its dry-run status command.
 Without [mise](https://mise.jdx.dev), run the scripts directly: `mise-tasks/test`,
 `mise-tasks/check`.
 
