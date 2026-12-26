@@ -26,7 +26,7 @@ activity, and a bay still shows steady red while a pool is not `ONLINE`.
 It installs as a **TrueNAS Custom App** from a single YAML paste. It survives TrueNAS updates,
 because it never touches the read-only root filesystem.
 
-The hardened non-root daemon completed a [60-second hardware trial](#dxp4800-plus-hardware-trial)
+The hardened non-root daemon completed [two 60-second hardware trials](#dxp4800-plus-hardware-trial)
 on a UGREEN DXP4800 Plus running TrueNAS SCALE 25.10.10. See the compatibility
 table below for earlier reports on other models.
 
@@ -180,28 +180,36 @@ may wire the ports differently — the DXP6800 Pro, for example, is known upstre
 | DX4600 Pro | TrueNAS 27.0.1 | ✅ reported working by a user ([#5](https://github.com/pjrobot/ugreen-leds-truenas/issues/5)); that unit's power LED has lost its green, a hardware fault, not the model |
 | DXP2800 | version not reported | ✅ reported working by a user ([#1](https://github.com/pjrobot/ugreen-leds-truenas/issues/1)) |
 | DXP4800 Plus | TrueNAS SCALE 25.04.2.6 | ✅ tested |
-| DXP4800 Plus | TrueNAS SCALE 25.10.10 | [Hardened non-root trial](#dxp4800-plus-hardware-trial) |
+| DXP4800 Plus | TrueNAS SCALE 25.10.10 | [Hardened non-root trials](#dxp4800-plus-hardware-trial) |
 | DXP8800 Plus | TrueNAS SCALE (version not reported), app v0.2.0 | ✅ reported working by a user ([#1](https://github.com/pjrobot/ugreen-leds-truenas/issues/1#issuecomment-6675425700)); correct disk mapping required |
 | other DX/DXP | any Linux with `i2c-dev` | untested — same controller per upstream; please open an issue with your `status` output |
 
 ### DXP4800 Plus hardware trial
 
-On 26 December 2026, a temporary container ran the daemon from `ec023fa` for
-60 seconds on TrueNAS SCALE 25.10.10 with brightness 180. It ran as UID/GID
-65534 with supplementary group 132, access to `/dev/i2c-0`, a read-only root,
-all capabilities dropped, no new privileges, host networking, 64 MiB of memory
-and a 32-task limit.
+On 26 December 2026, the hardened daemon completed two 60-second runs in
+temporary containers on TrueNAS SCALE 25.10.10 at brightness 180. Both runs
+used UID/GID 65534, supplementary group 132, a single I²C device (`/dev/i2c-0`),
+a read-only root filesystem, all capabilities dropped, no new privileges,
+host networking, 64 MiB of memory and a 32-task limit.
 
-The operator confirmed steady power, network and disk activity blinking,
-and an unlit empty fourth bay. Both ZFS pools reported healthy in the preflight checks.
-The trial wrapper restored the original states (power and bay 4 on, remaining
-LEDs off) and verified mode, brightness, colour and timing on all six channels.
-The wrapper handled restoration separately from normal daemon shutdown.
+**First run (`ec023fa`).** The operator confirmed steady power, blinking on
+network and disk activity, and an unlit empty fourth bay. The trial wrapper
+retried one invalid status reply from bay 1 before startup and one from bay 2
+during restoration. Both recovered, prompting the addition of retries to the
+daemon's status reader.
 
-The wrapper recovered from one invalid bay 1 status before startup and one
-invalid bay 2 status during restoration. These observations motivated retries
-in the daemon's `status` command. The new retry code was tested in simulation.
-The trial did not cover reboot persistence or a degraded pool.
+**Native retry verification ([`e037e57`](https://github.com/randy-seng/ugreen-leds-truenas/commit/e037e5741bdbe974a6ed9bfb12a9ade43114d304)).**
+An in-memory test first verified recovery from invalid replies, the 100 ms
+retry delay and the three-invalid-reply limit. During the hardware trial,
+the controller returned one invalid reply for power (register `0x81`) and
+one for bay 2 (`0x84`). The daemon's status reader recovered both on the
+next read. No channel exhausted its retry budget.
+
+Both runs ended by timer. The trial wrapper restored power and bay 4 to ON
+and the network LED and bays 1–3 to OFF. It verified that mode, brightness,
+colour and timing matched the original readings on all six channels after
+each run. Normal daemon shutdown leaves the LEDs in their configured idle
+states. Neither trial tested reboot persistence or a degraded pool.
 
 ## Running without Docker
 
