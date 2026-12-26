@@ -26,7 +26,7 @@ activity, and a bay still shows steady red while a pool is not `ONLINE`.
 It installs as a **TrueNAS Custom App** from a single YAML paste. It survives TrueNAS updates,
 because it never touches the read-only root filesystem.
 
-**Tested:** UGREEN DXP4800 Plus on TrueNAS SCALE 25.04.2.6, and reported working on a DXP2800 (see
+**Hardware reports predate the hardened Compose configuration.** The original app was tested on UGREEN DXP4800 Plus on TrueNAS SCALE 25.04.2.6, and was reported working on a DXP2800 (see
 the compatibility table below). Other DX/DXP models use the same controller and should work; please
 report back.
 
@@ -56,11 +56,18 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
 
    ```bash
    sudo modprobe i2c-dev
-   grep -l 'SMBus I801' /sys/class/i2c-dev/i2c-*/device/name   # the bus the daemon will pick
+   grep -l '^SMBus I801 adapter' /sys/class/i2c-dev/i2c-*/device/name
    ```
 
+   Identify the bus before installing. For example, if the result ends in
+   `i2c-3/device/name`, confirm `ls -l /dev/i2c-3` shows a character device and change
+   the **entire** entry under `devices` to `- /dev/i2c-3:/dev/i2c-3:rw`. Bus 0 in the
+   template is only an example. If there are zero or multiple matches, resolve which
+   adapter drives the panel before continuing. For multiple matches also set
+   `UGREEN_I2C_DEV` to the confirmed path.
+
 2. **Install the app.** **Apps → Discover Apps → Custom App → Install via YAML.** Name it
-   `ugreen-leds` and paste [`ugreen-leds.yml`](ugreen-leds.yml) unchanged. The daemon is
+   `ugreen-leds` and paste your edited [`ugreen-leds.yml`](ugreen-leds.yml). The daemon is
    embedded in the YAML under `configs:`, so there is nothing to copy onto the NAS.
 
    Within a few seconds the power and network LEDs come on and the bay LEDs light, then flicker
@@ -76,9 +83,10 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
 
    If the wrong bay blinks, see *Bay mapping* below.
 
-To change a setting later, edit the app's YAML in the UI and redeploy. The file has no
-placeholders and no secrets, so pasting a newer `ugreen-leds.yml` over the running app's YAML is
-safe.
+To change a setting later, edit the app's YAML in the UI and redeploy. Recheck
+the bus after OS or hardware changes and preserve your device mapping and tunables
+when updating. A missing mapped node prevents startup. If discovery selects an
+unmapped bus, check the mapping before changing permissions.
 
 ## Settings
 
@@ -97,9 +105,48 @@ All optional, set as environment variables on the service in the YAML:
 | `UGREEN_RESCAN_SECONDS` | `30` | Disk/NIC/pool re-discovery and full LED re-sync. |
 | `UGREEN_I2C_DEV` | auto | Force a `/dev/i2c-N` instead of detecting the SMBus I801 adapter. |
 
-The container runs `privileged` (for the `/dev/i2c-*` nodes and the `I2C_SMBUS` ioctl — the same
-posture as Scrutiny's disk passthrough) with `network_mode: host` (so the network LED sees the
-host's NICs; nothing is published). It idles around 12 MiB under a 64 MB cap.
+## Container permissions
+
+The service uses the image's root user for owner access to the I²C node, drops all
+Linux capabilities, sets `no-new-privileges` and uses a read-only root filesystem.
+Python writes logs to stdout and skips bytecode caches. The controller needs read
+and write access for status and commands. The mapping grants access to **every
+address on that one bus**, including devices other than the LED controller at
+`0x3a`. It grants no device creation permission. Keep the default adapter detection
+unless you have verified an override. An override cannot grant device access.
+
+The daemon reads disk activity from sysfs and pool state from `/proc/spl/kstat/zfs`.
+When checking a new installation, compare the detected NICs, bays and pool health
+with TrueNAS and confirm that traffic blinks the network LED. Missing pool files can
+look like a healthy system.
+
+### Why host networking remains
+
+The daemon needs no sockets, but Linux scopes [network interfaces and
+`/sys/class/net`](https://man7.org/linux/man-pages/man7/network_namespaces.7.html)
+to the network namespace. Bridge mode exposes the container's own interfaces and
+`none` leaves only loopback. Setting `UGREEN_NET_IFACES` alone cannot restore host
+carrier or traffic counters. Host mode preserves discovery and rescans, but gives
+the process access to host-local network services. The daemon opens no listeners.
+
+An isolation option for future testing is `network_mode: none` with read-only
+mounts of each physical NIC's carrier and RX/TX counters at a separate path.
+That requires a separate network data path in the daemon and handling interface
+renames and hotplug. Simply mounting the class directory leaves relative symlinks
+into the container's sysfs.
+
+### Updating the image
+
+The official Python image is pinned to a multi-platform index. To refresh it,
+check for `linux/amd64` (DXP4800 Plus) and compare the reported index digest with
+the hash of the raw index. Replace the digest only if they match, then run both checks.
+
+```sh
+docker buildx imagetools inspect python:3-alpine
+docker buildx imagetools inspect --raw python:3-alpine | shasum -a 256
+mise-tasks/check
+docker compose -f ugreen-leds.yml config --quiet
+```
 
 ## Bay mapping
 

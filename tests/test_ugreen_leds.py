@@ -18,6 +18,30 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import ugreen_leds as u  # noqa: E402
 
 
+class BusSelectionTests(unittest.TestCase):
+    def test_only_i801_is_opened_for_read_write(self):
+        with tempfile.TemporaryDirectory() as root:
+            for number, name in [(0, "Display adapter"), (3, "SMBus I801 adapter at efa0")]:
+                path = os.path.join(root, "class", "i2c-dev", f"i2c-{number}", "device")
+                os.makedirs(path)
+                with open(os.path.join(path, "name"), "w") as fh:
+                    fh.write(name)
+            with mock.patch.multiple(u, SYSFS=root, I2C_DEV="", DRY_RUN=False), \
+                    mock.patch.object(u.os, "open", return_value=42) as open_dev, \
+                    mock.patch.object(u.fcntl, "ioctl") as ioctl, redirect_stdout(io.StringIO()):
+                u.open_controller()
+                open_dev.assert_called_once_with("/dev/i2c-3", os.O_RDWR)
+                ioctl.assert_called_once_with(42, u.I2C_SLAVE, 0x3a)
+
+    def test_missing_adapter_never_opens_a_device(self):
+        with tempfile.TemporaryDirectory() as root, \
+                mock.patch.multiple(u, SYSFS=root, I2C_DEV="", DRY_RUN=False), \
+                mock.patch.object(u.os, "open") as open_dev:
+            with self.assertRaisesRegex(SystemExit, "no SMBus I801"):
+                u.open_controller()
+            open_dev.assert_not_called()
+
+
 class FakeController:
     """The UGREEN LED MCU as seen through i2c-dev."""
 

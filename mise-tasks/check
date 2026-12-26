@@ -8,9 +8,23 @@ set -eu
 cd "$(dirname "$0")/.."
 mise-tasks/test
 python3 - <<'PY'
+import re
 import yaml
 
-embedded = yaml.safe_load(open("ugreen-leds.yml"))["configs"]["ugreen_leds_py"]["content"]
+app = yaml.safe_load(open("ugreen-leds.yml"))
+service = app["services"]["ugreen-leds"]
+assert not service.get("privileged")
+assert service["read_only"] is True
+assert service["cap_drop"] == ["ALL"] and not service.get("cap_add")
+assert service["security_opt"] == ["no-new-privileges:true"]
+assert not any(service.get(k) for k in ("volumes", "volumes_from", "device_cgroup_rules"))
+device, = service["devices"]
+assert re.fullmatch(r"/dev/(i2c-[0-9]+):/dev/\1:rw", device), device
+assert re.fullmatch(r"python:3-alpine@sha256:[0-9a-f]{64}", service["image"])
+assert service["network_mode"] == "host" and not service.get("ports")
+print("ok: Compose permissions, network mode and image pin")
+
+embedded = app["configs"]["ugreen_leds_py"]["content"]
 py = open("ugreen_leds.py").read()
 assert embedded == py, "ugreen_leds.py differs from the daemon embedded in ugreen-leds.yml (run: mise run sync)"
 compile(py, "ugreen_leds.py", "exec")

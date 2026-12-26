@@ -7,28 +7,29 @@
 # The daemon is embedded under `configs:` so there is nothing to copy onto the NAS first; the
 # same code is also in ugreen_leds.py for running outside Docker. See README.md.
 #
-# No placeholders, no secrets: it is safe to paste this over the running app's YAML to update it.
+# Before installing or updating, match BOTH device paths to the host I801 bus (README).
 # Tunables are the UGREEN_* environment variables — all optional, defaults suit a 4-bay unit.
 
 services:
   ugreen-leds:
-    # Stdlib only (3.8+), so track the current Python 3 rather than pin a minor version that
-    # eventually stops receiving image updates.
-    image: python:3-alpine
+    image: python:3-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
     container_name: ugreen-leds
     command: ["python3", "-u", "/app/ugreen_leds.py"]
     configs:
       - source: ugreen_leds_py
         target: /app/ugreen_leds.py
-    # Needs the host's /dev/i2c-* nodes and the I2C_SMBUS ioctl on them. `devices:` would
-    # need the bus number hard-coded (it's auto-detected from /sys/class/i2c-dev instead), and
-    # the alternative — a device-cgroup rule plus bind-mounting /dev — is more moving parts for
-    # the same effective access. Same posture as Scrutiny's disk passthrough.
-    privileged: true
+    # Example bus 0. Keep the host number inside the container for sysfs discovery.
+    devices:
+      - /dev/i2c-0:/dev/i2c-0:rw
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     # /sys/class/net is network-namespaced; the network LED needs the host's NICs, not a
     # container veth. No ports are published.
     network_mode: host
     environment:
+      - PYTHONDONTWRITEBYTECODE=1
       - UGREEN_BRIGHTNESS=64        # 0-255; UGOS runs the panel fairly dim
       # - UGREEN_BAYS=ata1,ata2,ata3,ata4   # SATA port → bay 1..4; only change if `status`
       #                                     # shows the wrong disk lighting the wrong bay
