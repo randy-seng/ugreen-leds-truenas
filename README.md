@@ -48,9 +48,10 @@ standard-library Python, packaged as a container. Nothing depends on the kernel 
 ## Install on TrueNAS SCALE
 
 1. **Load `i2c-dev` at boot.** The TrueNAS kernel ships it but doesn't load it, and a container
-   can't `modprobe` on the host. **System → Advanced → Init/Shutdown Scripts → Add:**
-   type *Command*, command `modprobe i2c-dev`, when *Pre Init*, enabled. Init scripts live in
-   the TrueNAS config database, so this survives updates and is in your config backup.
+   can't `modprobe` on the host. Go to **System → Advanced Settings → Init/Shutdown Scripts → Add**.
+   Select *Command*, enter `/usr/sbin/modprobe i2c-dev`, choose *Pre Init*, set the timeout
+   to 10 seconds, check *Enabled* and save. Use the path returned by `command -v modprobe`
+   if it differs on your system.
 
    Load it now without rebooting, from **System → Shell**:
 
@@ -209,7 +210,28 @@ Both runs ended by timer. The trial wrapper restored power and bay 4 to ON
 and the network LED and bays 1–3 to OFF. It verified that mode, brightness,
 colour and timing matched the original readings on all six channels after
 each run. Normal daemon shutdown leaves the LEDs in their configured idle
-states. Neither trial tested reboot persistence or a degraded pool.
+states. Neither trial tested a degraded pool.
+
+### Post-reboot verification on TrueNAS SCALE 25.10.10
+
+A separate reboot of the DXP4800 Plus confirmed automatic `i2c-dev` loading.
+The boot ID changed and the enabled Pre Init command `/usr/sbin/modprobe i2c-dev`
+retained its 10-second timeout. Without a manual `modprobe`, both `i2c_dev` and
+`i2c_i801` were loaded. The Intel SMBus I801 adapter at `efa0` remained on
+`/dev/i2c-0`, owned by `root:i2c` with mode `0660` and GID `132`. The existing
+device mapping and supplementary group still matched the host.
+
+To repeat the check, run these commands after rebooting and before loading
+any modules manually. Use your own bus number if it differs.
+
+```sh
+lsmod | grep -E '^(i2c_dev|i2c_i801)[[:space:]]'
+cat /sys/class/i2c-dev/i2c-0/device/name
+stat -c '%n %U:%G mode=%a GID=%g' /dev/i2c-0
+```
+
+The Custom App had not been installed, so automatic app startup and its
+ordering relative to device creation remain unverified.
 
 ## Running without Docker
 
